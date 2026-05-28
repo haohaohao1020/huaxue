@@ -1,0 +1,364 @@
+import math
+import random
+
+import pygame
+
+from .utils import (
+    GRAVITY, BASE_SPEED, MAX_SPEED, MIN_SPEED,
+    JUMP_BASE_VY, JUMP_SPEED_FACTOR, FLIP_SPEED, FLIP_BOOST,
+    FLIP_TOLERANCE, SLOPE_ACCEL_FACTOR, FRICTION,
+    HARDSTOP_DURATION, HARDSTOP_SPEED, SLOWDOWN_FACTOR,
+    FALL_TIMEOUT, RISE_CLICKS,
+    PLAYER_WIDTH, PLAYER_HEIGHT, PLAYER_CROUCH_HEIGHT, PLAYER_FALL_WIDTH,
+    COLOR_PLAYER_JACKET, COLOR_PLAYER_JACKET_DARK, COLOR_PLAYER_HAT,
+    COLOR_PLAYER_SKIN, COLOR_PLAYER_SUIT, COLOR_PLAYER_SKI,
+    COLOR_BLACK, COLOR_WHITE, clamp
+)
+
+
+class Player:
+    STATE_STANDING = 'standing'
+    STATE_SLIDING = 'sliding'
+    STATE_JUMPING = 'jumping'
+    STATE_CROUCHING = 'crouching'
+    STATE_FALLEN = 'fallen'
+
+    def __init__(self, x, y):
+        self.x = x
+        self.y = y
+        self.vx = BASE_SPEED
+        self.vy = 0.0
+        self.on_ground = True
+        self.state = self.STATE_STANDING
+        self.rotation = 0.0
+        self.flip_rotation = 0.0
+        self.flip_count = 0
+        self.is_holding_jump = False
+        self.crouching = False
+        self.hardstop_timer = 0
+        self.fall_timer = 0
+        self.rise_clicks = 0
+        self.invincible_timer = 0
+        self._prev_y = y
+        self._slide_anim = 0
+        self._snow_particles = []
+        self.successful_flips = 0
+        self.just_landed = False
+
+    def jump(self):
+        if self.state == self.STATE_FALLEN:
+            self.try_rise()
+            return
+        if self.on_ground and self.state != self.STATE_FALLEN:
+            speed_factor = max(0, self.vx - MIN_SPEED) * JUMP_SPEED_FACTOR
+            self.vy = JUMP_BASE_VY - speed_factor
+            self.on_ground = False
+            self.state = self.STATE_JUMPING
+            self.rotation = 0.0
+            self.flip_rotation = 0.0
+            self.flip_count = 0
+            self.is_holding_jump = True
+            self.crouching = False
+
+    def release_jump(self):
+        self.is_holding_jump = False
+
+    def set_crouch(self, crouching):
+        if self.state == self.STATE_FALLEN:
+            return
+        self.crouching = crouching
+        if self.on_ground and not crouching:
+            self.state = self.STATE_SLIDING
+        elif self.on_ground and crouching:
+            self.state = self.STATE_CROUCHING
+
+    def try_rise(self):
+        if self.state == self.STATE_FALLEN:
+            self.rise_clicks += 1
+            if self.rise_clicks >= RISE_CLICKS:
+                self._do_rise()
+
+    def _do_rise(self):
+        self.state = self.STATE_SLIDING
+        self.fall_timer = 0
+        self.rise_clicks = 0
+        self.vx = BASE_SPEED
+        self.invincible_timer = 30
+
+    def hit_obstacle(self, obstacle_type):
+        if self.invincible_timer > 0:
+            return False
+        if obstacle_type == 2:  # ICE_PIT
+            self.fall()
+            return True
+        elif self.vx > 5.0:  # 高速时碰撞摔倒
+            self.fall()
+            return True
+        else:  # 低速时只减速硬直
+            self._apply_hardstop()
+            return False
+
+    def _apply_hardstop(self):
+        self.hardstop_timer = HARDSTOP_DURATION
+        self.vx = HARDSTOP_SPEED
+        self.invincible_timer = 15
+
+    def fall(self):
+        self.state = self.STATE_FALLEN
+        self.fall_timer = FALL_TIMEOUT
+        self.rise_clicks = 0
+        self.vx = 0.5
+        self.vy = 0
+        self.on_ground = True
+        self.crouching = False
+
+    def update(self, terrain):
+        self._prev_y = self.y
+        if self.invincible_timer > 0:
+            self.invincible_timer -= 1
+        if self.state == self.STATE_FALLEN:
+            self._update_fallen(terrain)
+            return
+        if self.hardstop_timer > 0:
+            self.hardstop_timer -= 1
+            if self.hardstop_timer <= 0:
+                self.vx = BASE_SPEED
+        if not self.on_ground:
+            self._update_air(terrain)
+        else:
+            self._update_ground(terrain)
+        self._update_snow_particles()
+
+    def _update_ground(self, terrain):
+        slope = terrain.get_slope_at(self.x)
+        slope_accel = math.sin(slope) * SLOPE_ACCEL_FACTOR * 60
+        self.vx += slope_accel
+        self.vx *= (1.0 - FRICTION)
+        self.vx = clamp(self.vx, MIN_SPEED, MAX_SPEED)
+        self.x += self.vx
+        self.y = terrain.get_height_at(self.x)
+        if self.state not in (self.STATE_JUMPING, self.STATE_FALLEN):
+            if self.crouching:
+                self.state = self.STATE_CROUCHING
+            else:
+                self.state = self.STATE_SLIDING
+        if random.random() < 0.3:
+            self._add_snow_particle()
+
+    def _update_air(self, terrain):
+        self.vy += GRAVITY
+        self.y += self.vy
+        self.x += self.vx
+        if self.is_holding_jump:
+            self.rotation += FLIP_SPEED
+            self.flip_rotation += FLIP_SPEED
+            new_flip_count = int(self.flip_rotation / 360.0)
+            if new_flip_count > self.flip_count:
+                self.flip_count = new_flip_count
+        terrain_y = terrain.get_height_at(self.x)
+        if self.y >= terrain_y:
+            self.y = terrain_y
+            self._on_land()
+
+    def _on_land(self):
+        self.on_ground = True
+        self.vy = 0
+        remaining = self.flip_rotation % 360.0
+        self.successful_flips = 0
+        self.just_landed = True
+        if self.flip_count > 0 and remaining < FLIP_TOLERANCE:
+            self.successful_flips = self.flip_count
+            self.vx = min(self.vx + FLIP_BOOST * self.flip_count, MAX_SPEED)
+            self.state = self.STATE_SLIDING
+        elif self.flip_rotation > 0 and (remaining > 180 - FLIP_TOLERANCE and
+                                          remaining < 180 + FLIP_TOLERANCE):
+            self.fall()
+        elif self.flip_rotation > 0 and remaining > FLIP_TOLERANCE and remaining < 360 - FLIP_TOLERANCE:
+            self.state = self.STATE_SLIDING
+        else:
+            self.state = self.STATE_SLIDING
+        self.rotation = 0
+        self.flip_rotation = 0
+        self.flip_count = 0
+
+    def _update_fallen(self, terrain):
+        self.fall_timer -= 1
+        if self.fall_timer <= 0:
+            pass  # Game over handled by Game class
+        self.x += self.vx
+        self.y = terrain.get_height_at(self.x)
+
+    def is_fallen_timeout(self):
+        return self.state == self.STATE_FALLEN and self.fall_timer <= 0
+
+    def _add_snow_particle(self):
+        if len(self._snow_particles) >= 20:
+            return
+        px = self.x - self.vx * 2 + random.uniform(-5, 5)
+        py = self.y + random.uniform(-3, 3)
+        vx = -random.uniform(0.5, 2.0)
+        vy = -random.uniform(0.3, 1.0)
+        life = random.randint(10, 25)
+        self._snow_particles.append([px, py, vx, vy, life])
+
+    def _update_snow_particles(self):
+        alive = []
+        for p in self._snow_particles:
+            p[0] += p[2]
+            p[1] += p[3]
+            p[3] += 0.05
+            p[4] -= 1
+            if p[4] > 0:
+                alive.append(p)
+        self._snow_particles = alive
+
+    def get_rect(self):
+        if self.state == self.STATE_CROUCHING:
+            return pygame.Rect(self.x - PLAYER_WIDTH // 2,
+                               self.y - PLAYER_CROUCH_HEIGHT,
+                               PLAYER_WIDTH, PLAYER_CROUCH_HEIGHT)
+        elif self.state == self.STATE_FALLEN:
+            return pygame.Rect(self.x - PLAYER_FALL_WIDTH // 2,
+                               self.y - 12,
+                               PLAYER_FALL_WIDTH, 12)
+        return pygame.Rect(self.x - PLAYER_WIDTH // 2,
+                           self.y - PLAYER_HEIGHT,
+                           PLAYER_WIDTH, PLAYER_HEIGHT)
+
+    def draw(self, surface, camera_x, camera_y):
+        sx = self.x - camera_x
+        sy = self.y - camera_y
+        self._draw_snow_particles(surface, camera_x, camera_y)
+        if self.state == self.STATE_STANDING:
+            self._draw_standing(surface, int(sx), int(sy))
+        elif self.state == self.STATE_SLIDING:
+            self._draw_sliding(surface, int(sx), int(sy))
+        elif self.state == self.STATE_JUMPING:
+            self._draw_jumping(surface, int(sx), int(sy))
+        elif self.state == self.STATE_CROUCHING:
+            self._draw_crouching(surface, int(sx), int(sy))
+        elif self.state == self.STATE_FALLEN:
+            self._draw_fallen(surface, int(sx), int(sy))
+
+    def _draw_snow_particles(self, surface, camera_x, camera_y):
+        for p in self._snow_particles:
+            px = int(p[0] - camera_x)
+            py = int(p[1] - camera_y)
+            alpha = min(255, p[4] * 15)
+            color = (220, 230, 245)
+            pygame.draw.circle(surface, color, (px, py), 2)
+
+    def _draw_standing(self, surface, sx, sy):
+        self._draw_character(surface, sx, sy, 0, upright=True)
+
+    def _draw_sliding(self, surface, sx, sy):
+        self._slide_anim = (self._slide_anim + 1) % 20
+        self._draw_character(surface, sx, sy, 0, upright=True, sliding=True)
+
+    def _draw_jumping(self, surface, sx, sy):
+        char_surf = pygame.Surface((60, 60), pygame.SRCALPHA)
+        cx, cy = 30, 50
+        self._draw_character_on_surface(char_surf, cx, cy, jumping=True)
+        rotated = pygame.transform.rotate(char_surf, -self.rotation)
+        rect = rotated.get_rect(center=(sx, sy - PLAYER_HEIGHT // 2))
+        surface.blit(rotated, rect)
+
+    def _draw_crouching(self, surface, sx, sy):
+        self._draw_character(surface, sx, sy, 0, upright=True, crouching=True)
+
+    def _draw_fallen(self, surface, sx, sy):
+        self._draw_character(surface, sx, sy, 0, fallen=True)
+
+    def _draw_character(self, surface, sx, sy, angle, upright=True,
+                        sliding=False, crouching=False, fallen=False):
+        if fallen:
+            pygame.draw.ellipse(surface, COLOR_PLAYER_JACKET,
+                                (sx - 18, sy - 10, 36, 12))
+            pygame.draw.ellipse(surface, COLOR_PLAYER_JACKET_DARK,
+                                (sx - 18, sy - 10, 36, 12), 2)
+            pygame.draw.circle(surface, COLOR_PLAYER_SKIN,
+                               (sx + 16, sy - 10), 6)
+            pygame.draw.circle(surface, COLOR_BLACK,
+                               (sx + 18, sy - 11), 2)
+            for i in range(3):
+                star_x = sx - 10 + i * 12
+                star_y = sy - 18 + (i % 2) * 5
+                pygame.draw.circle(surface, (255, 220, 50), (star_x, star_y), 3)
+            return
+        if crouching:
+            pygame.draw.ellipse(surface, COLOR_PLAYER_JACKET,
+                                (sx - 12, sy - 18, 24, 16))
+            pygame.draw.ellipse(surface, COLOR_PLAYER_JACKET_DARK,
+                                (sx - 12, sy - 18, 24, 16), 2)
+            pygame.draw.circle(surface, COLOR_PLAYER_SKIN,
+                               (sx + 8, sy - 20), 7)
+            pygame.draw.circle(surface, COLOR_PLAYER_HAT,
+                               (sx + 8, sy - 26), 5)
+            pygame.draw.circle(surface, COLOR_BLACK,
+                               (sx + 10, sy - 21), 2)
+            ski_y = sy
+            pygame.draw.line(surface, COLOR_PLAYER_SKI,
+                             (sx - 14, ski_y), (sx + 18, ski_y), 3)
+            return
+        if sliding:
+            body_y = sy - PLAYER_HEIGHT + 8
+            pygame.draw.rect(surface, COLOR_PLAYER_JACKET,
+                             (sx - 10, body_y, 20, 22), border_radius=4)
+            pygame.draw.rect(surface, COLOR_PLAYER_JACKET_DARK,
+                             (sx - 10, body_y, 20, 22), 2, border_radius=4)
+            pygame.draw.circle(surface, COLOR_PLAYER_SKIN,
+                               (sx + 2, body_y - 2), 8)
+            pygame.draw.circle(surface, COLOR_PLAYER_HAT,
+                               (sx + 2, body_y - 9), 6)
+            pygame.draw.circle(surface, COLOR_PLAYER_HAT,
+                               (sx + 6, body_y - 12), 3)
+            pygame.draw.circle(surface, COLOR_BLACK,
+                               (sx + 5, body_y - 3), 2)
+            pygame.draw.line(surface, COLOR_PLAYER_SUIT,
+                             (sx - 4, body_y + 22), (sx - 6, body_y + 28), 3)
+            pygame.draw.line(surface, COLOR_PLAYER_SUIT,
+                             (sx + 4, body_y + 22), (sx + 6, body_y + 28), 3)
+            ski_y = sy
+            pygame.draw.line(surface, COLOR_PLAYER_SKI,
+                             (sx - 16, ski_y), (sx + 18, ski_y), 3)
+            return
+        body_y = sy - PLAYER_HEIGHT + 6
+        pygame.draw.rect(surface, COLOR_PLAYER_JACKET,
+                         (sx - 10, body_y, 20, 24), border_radius=4)
+        pygame.draw.rect(surface, COLOR_PLAYER_JACKET_DARK,
+                         (sx - 10, body_y, 20, 24), 2, border_radius=4)
+        pygame.draw.circle(surface, COLOR_PLAYER_SKIN,
+                           (sx, body_y - 4), 8)
+        pygame.draw.circle(surface, COLOR_PLAYER_HAT,
+                           (sx, body_y - 11), 6)
+        pygame.draw.circle(surface, COLOR_PLAYER_HAT,
+                           (sx + 4, body_y - 14), 3)
+        pygame.draw.circle(surface, COLOR_BLACK,
+                           (sx + 3, body_y - 5), 2)
+        pygame.draw.line(surface, COLOR_PLAYER_SUIT,
+                         (sx - 4, body_y + 24), (sx - 6, body_y + 32), 3)
+        pygame.draw.line(surface, COLOR_PLAYER_SUIT,
+                         (sx + 4, body_y + 24), (sx + 6, body_y + 32), 3)
+        ski_y = sy
+        pygame.draw.line(surface, COLOR_PLAYER_SKI,
+                         (sx - 14, ski_y), (sx + 16, ski_y), 3)
+
+    def _draw_character_on_surface(self, surf, cx, cy, jumping=False):
+        if jumping:
+            body_y = cy - 16
+            pygame.draw.rect(surf, COLOR_PLAYER_JACKET,
+                             (cx - 9, body_y, 18, 18), border_radius=3)
+            pygame.draw.rect(surf, COLOR_PLAYER_JACKET_DARK,
+                             (cx - 9, body_y, 18, 18), 2, border_radius=3)
+            pygame.draw.circle(surf, COLOR_PLAYER_SKIN,
+                               (cx, body_y - 4), 7)
+            pygame.draw.circle(surf, COLOR_PLAYER_HAT,
+                               (cx, body_y - 10), 5)
+            pygame.draw.circle(surf, COLOR_BLACK,
+                               (cx + 2, body_y - 5), 2)
+            pygame.draw.line(surf, COLOR_PLAYER_SUIT,
+                             (cx - 3, body_y + 18), (cx - 5, body_y + 22), 3)
+            pygame.draw.line(surf, COLOR_PLAYER_SUIT,
+                             (cx + 3, body_y + 18), (cx + 5, body_y + 22), 3)
+            pygame.draw.line(surf, COLOR_PLAYER_SKI,
+                             (cx - 14, cy + 6), (cx + 14, cy + 6), 3)
