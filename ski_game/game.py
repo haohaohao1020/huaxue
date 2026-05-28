@@ -275,22 +275,20 @@ class Game:
         if obs and abs(obs.x - self._prev_collision_x) > 30:
             self._prev_collision_x = obs.x
             
+            had_vehicle_before = self.player.vehicle is not None
+            
             if self.player.vehicle and self.player.vehicle.can_crash_small_obstacles:
                 if obs.type == Obstacle.STONE:
                     obs.active = False
                     self.sound.play('hit')
                     self._screen_shake = 10
                     self._shake_intensity = 3
-                    fell, was_stun = self.player.hit_obstacle(obs.type)
-                    if fell:
-                        self.sound.play('fall')
-                        self._handle_mistake()
-                    return
             
             fell, was_stun = self.player.hit_obstacle(obs.type)
             if fell:
                 self.sound.play('fall')
-                self._handle_mistake()
+                if not had_vehicle_before:
+                    self._handle_mistake()
             elif was_stun:
                 self.sound.play('hit')
             else:

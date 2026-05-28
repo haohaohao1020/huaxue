@@ -240,7 +240,7 @@ class VehicleRidden:
             self.height = 38
         elif self.type == Vehicle.TYPE_YETI:
             self.remaining_time = 18 * FPS
-            self.speed_multiplier = 1.5
+            self.speed_multiplier = 2.0
             self.collision_remaining = 2
             self.jump_modifier = 0.6
             self.can_flip = False
@@ -317,18 +317,21 @@ class VehicleRidden:
         if self._stun_timer > 0:
             return False, False
         
-        if self.type == Vehicle.TYPE_YETI and self.can_crash_small_obstacles:
-            if obstacle_type == 0:
-                self.collision_remaining -= 1
-                self._stun_timer = 12
-                if self.collision_remaining <= 0:
-                    return True, False
-                return False, True
-        
         self.collision_remaining -= 1
+        
+        if self.type == Vehicle.TYPE_YETI:
+            self._stun_timer = 12
+            if self.collision_remaining <= 0:
+                return True, False
+            return False, True
+        
+        elif self.type == Vehicle.TYPE_PENGUIN:
+            if self.collision_remaining <= 0:
+                return True, False
+            return False, True
+        
         if self.collision_remaining <= 0:
             return True, False
-        
         return False, True
 
     def start_disappear(self):
