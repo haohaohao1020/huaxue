@@ -6,17 +6,17 @@ import pygame
 from .utils import (
     SCREEN_WIDTH,
     COLOR_ROCK, COLOR_ROCK_DARK, COLOR_ROCK_LIGHT,
-    COLOR_TREE_GREEN, COLOR_TREE_DARK, COLOR_TREE_TRUNK,
+    COLOR_LOG, COLOR_LOG_DARK, COLOR_LOG_LIGHT, COLOR_LOG_RING,
     COLOR_PIT, COLOR_PIT_DARK, COLOR_SNOW, COLOR_ICE_BLUE,
     OBSTACLE_MIN_GAP, OBSTACLE_MAX_GAP,
-    OBSTACLE_STONE_PROB, OBSTACLE_TREE_PROB, OBSTACLE_PIT_PROB,
+    OBSTACLE_STONE_PROB, OBSTACLE_LOG_PROB, OBSTACLE_PIT_PROB,
     TERRAIN_POINT_SPACING
 )
 
 
 class Obstacle:
     STONE = 0
-    TREE = 1
+    LOG = 1
     ICE_PIT = 2
 
     def __init__(self, x, obstacle_type, terrain_y, terrain_slope=0.0):
@@ -33,9 +33,9 @@ class Obstacle:
             self.width = random.randint(28, 42)
             self.height = random.randint(20, 32)
             self.y = self.terrain_y - self.height
-        elif self.type == Obstacle.TREE:
-            self.width = random.randint(22, 32)
-            self.height = random.randint(50, 70)
+        elif self.type == Obstacle.LOG:
+            self.width = random.randint(55, 80)
+            self.height = random.randint(16, 22)
             self.y = self.terrain_y - self.height
         elif self.type == Obstacle.ICE_PIT:
             self.width = random.randint(50, 80)
@@ -58,8 +58,8 @@ class Obstacle:
             return
         if self.type == Obstacle.STONE:
             self._draw_stone(surface, int(sx), int(sy))
-        elif self.type == Obstacle.TREE:
-            self._draw_tree(surface, int(sx), int(sy))
+        elif self.type == Obstacle.LOG:
+            self._draw_log(surface, int(sx), int(sy))
         elif self.type == Obstacle.ICE_PIT:
             self._draw_ice_pit(surface, int(sx), int(sy))
 
@@ -86,34 +86,31 @@ class Obstacle:
         if len(highlight) >= 2:
             pygame.draw.lines(surface, COLOR_ROCK_LIGHT, False, highlight, 2)
 
-    def _draw_tree(self, surface, sx, sy):
-        trunk_w = 6
-        trunk_h = self.height // 3
-        trunk_x = sx - trunk_w // 2
-        trunk_y = sy + self.height - trunk_h
-        pygame.draw.rect(surface, COLOR_TREE_TRUNK,
-                         (trunk_x, trunk_y, trunk_w, trunk_h))
-        layers = 3
-        base_y = trunk_y
-        for i in range(layers):
-            layer_w = self.width - i * 4
-            layer_h = self.height // (layers + 1)
-            top_y = base_y - layer_h
-            pts = [
-                (sx - layer_w // 2, base_y),
-                (sx, top_y),
-                (sx + layer_w // 2, base_y),
-            ]
-            color = COLOR_TREE_GREEN if i % 2 == 0 else COLOR_TREE_DARK
-            pygame.draw.polygon(surface, color, pts)
-            pygame.draw.polygon(surface, COLOR_TREE_DARK, pts, 1)
-            base_y = top_y + 3
-        top_pts = [
-            (sx - 3, base_y),
-            (sx, base_y - 8),
-            (sx + 3, base_y),
-        ]
-        pygame.draw.polygon(surface, COLOR_TREE_GREEN, top_pts)
+    def _draw_log(self, surface, sx, sy):
+        hw = self.width // 2
+        hh = self.height // 2
+        cx = sx
+        cy = sy + hh
+        log_rect = pygame.Rect(sx - hw, sy, self.width, self.height)
+        pygame.draw.ellipse(surface, COLOR_LOG, log_rect)
+        pygame.draw.ellipse(surface, COLOR_LOG_DARK, log_rect, 2)
+        ring_spacing = self.width // 6
+        for i in range(1, 6):
+            rx = sx - hw + ring_spacing * i
+            ring_h = hh * 0.6
+            ring_w = 3
+            ring_rect = pygame.Rect(rx - ring_w // 2, cy - ring_h, ring_w, ring_h * 2)
+            if ring_rect.width > 0 and ring_rect.height > 0:
+                pygame.draw.ellipse(surface, COLOR_LOG_RING, ring_rect)
+        highlight_rect = pygame.Rect(sx - hw + 4, sy + 2, self.width - 8, 4)
+        if highlight_rect.width > 0 and highlight_rect.height > 0:
+            pygame.draw.ellipse(surface, COLOR_LOG_LIGHT, highlight_rect)
+        left_cap = pygame.Rect(sx - hw - 3, sy + 2, 6, self.height - 4)
+        if left_cap.width > 0 and left_cap.height > 0:
+            pygame.draw.ellipse(surface, COLOR_LOG_RING, left_cap)
+            inner_cap = pygame.Rect(sx - hw - 1, sy + 4, 4, self.height - 8)
+            if inner_cap.width > 0 and inner_cap.height > 0:
+                pygame.draw.ellipse(surface, COLOR_LOG_DARK, inner_cap)
 
     def _draw_ice_pit(self, surface, sx, sy):
         hw = self.width // 2
@@ -156,8 +153,8 @@ class ObstacleManager:
         r = random.random()
         if r < OBSTACLE_STONE_PROB:
             return Obstacle.STONE
-        elif r < OBSTACLE_STONE_PROB + OBSTACLE_TREE_PROB:
-            return Obstacle.TREE
+        elif r < OBSTACLE_STONE_PROB + OBSTACLE_LOG_PROB:
+            return Obstacle.LOG
         else:
             return Obstacle.ICE_PIT
 

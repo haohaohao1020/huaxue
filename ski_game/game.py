@@ -1,5 +1,6 @@
 import sys
 import math
+import random
 
 import pygame
 
@@ -76,6 +77,11 @@ class Game:
         self._mistakes_used = 0
         self._game_time = 0
         self._penalty_per_mistake = 300
+        self._screen_shake = 0
+        self._shake_intensity = 0
+        self._avalanche_surge = 0
+        self._drowning_animation = 0
+        self._drowning_active = False
 
     def run(self):
         while self.running:
@@ -185,14 +191,25 @@ class Game:
             self.score += self.player.vx * SCORE_RATE
         self._check_collisions()
         self.avalanche.update(self.player.x, self.player.vx, self.score)
+        if self._avalanche_surge > 0:
+            self._avalanche_surge -= 1
+        if self._screen_shake > 0:
+            self._screen_shake -= 1
+        if self._drowning_active:
+            self._drowning_animation += 1
+            if self._drowning_animation > 180:
+                self.state = self.STATE_GAME_OVER
+                return
         mistakes_allowed = self._get_allowed_mistakes()
         no_chance_left = self._mistakes_used > mistakes_allowed
         instant_catch = no_chance_left and self.player.state == Player.STATE_FALLEN
         if self.avalanche.check_caught(self.player.x, instant_catch):
-            self._game_over()
+            if not self._drowning_active:
+                self._start_drowning()
             return
         if self.player.is_fallen_timeout():
-            self._game_over()
+            if not self._drowning_active:
+                self._start_drowning()
             return
         self._update_camera()
         self.terrain.generate_ahead(self.camera_x)
@@ -200,6 +217,13 @@ class Game:
         self.obstacle_mgr.generate(self.camera_x, self.terrain)
         self.obstacle_mgr.cleanup(self.camera_x)
         self._update_sounds()
+
+    def _start_drowning(self):
+        self._drowning_active = True
+        self._drowning_animation = 0
+        self._screen_shake = 120
+        self._shake_intensity = 20
+        self.avalanche.apply_mistake_penalty(800)
 
     def _check_collisions(self):
         player_rect = self.player.get_rect()
@@ -218,8 +242,14 @@ class Game:
         self._mistakes_used += 1
         if self._mistakes_used > mistakes_allowed:
             self.avalanche.apply_mistake_penalty(self._penalty_per_mistake * 3)
+            self._avalanche_surge = 90
+            self._screen_shake = 60
+            self._shake_intensity = 12
         else:
             self.avalanche.apply_mistake_penalty(self._penalty_per_mistake)
+            self._avalanche_surge = 60
+            self._screen_shake = 30
+            self._shake_intensity = 6
 
     def _get_allowed_mistakes(self):
         score_thresholds = [
@@ -265,36 +295,57 @@ class Game:
             save_high_score(self.high_score)
 
     def _draw(self):
+        shake_x = 0
+        shake_y = 0
+        if self._screen_shake > 0:
+            intensity = self._shake_intensity * (self._screen_shake / 60)
+            shake_x = random.uniform(-intensity, intensity)
+            shake_y = random.uniform(-intensity, intensity)
+
         if self.state == self.STATE_START:
             self.ui.draw_start_screen(self.screen, self.high_score)
-        elif self.state in (self.STATE_PLAYING, self.STATE_PAUSED):
-            self._draw_game()
+        elif self.state in (self.STATE_PLAYING, self.STATE_PAUSED) or self._drowning_active:
+            self._draw_game(shake_x, shake_y)
             progress = self.avalanche.get_progress(self.player.x)
-            chances = self._get_allowed_mistakes()
-            self.ui.draw_game_hud(self.screen, self.score, self.high_score,
-                                   progress, chances, self._mistakes_used)
-            if self.player.state == Player.STATE_FALLEN:
+            self.ui.draw_game_hud(self.screen, self.score, self.high_score, progress)
+            if self._drowning_active:
+                self._draw_drowning_overlay()
+            elif self.player.state == Player.STATE_FALLEN:
                 self.ui.draw_fall_prompt(self.screen, self.player.rise_clicks,
                                          self.player.fall_timer)
             if self.state == self.STATE_PAUSED:
                 self.ui.draw_pause_overlay(self.screen)
         elif self.state == self.STATE_GAME_OVER:
-            self._draw_game()
+            self._draw_game(0, 0)
             progress = self.avalanche.get_progress(self.player.x)
-            chances = self._get_allowed_mistakes()
-            self.ui.draw_game_hud(self.screen, self.score, self.high_score,
-                                   progress, chances, self._mistakes_used)
+            self.ui.draw_game_hud(self.screen, self.score, self.high_score, progress)
             self.ui.draw_end_screen(self.screen, self.score,
                                     self.high_score, self.new_record)
         pygame.display.flip()
 
-    def _draw_game(self):
-        self.screen.blit(self._sky_surface, (0, 0))
-        cx, cy = self.camera_x, self.camera_y
+    def _draw_drowning_overlay(self):
+        progress = min(1.0, self._drowning_animation / 180)
+        overlay = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+        alpha = int(120 * progress)
+        overlay.fill((200, 70, 70, alpha))
+        self.screen.blit(overlay, (0, 0))
+        if progress > 0.5:
+            wave_h = int(SCREEN_HEIGHT * (progress - 0.5) * 2)
+            wave_surf = pygame.Surface((SCREEN_WIDTH, wave_h), pygame.SRCALPHA)
+            for y in range(wave_h):
+                alpha = int(min(255, 100 + (y / wave_h) * 155))
+                pygame.draw.line(wave_surf, (200, 70, 70, alpha),
+                                 (0, y), (SCREEN_WIDTH, y))
+            self.screen.blit(wave_surf, (0, 0))
+
+    def _draw_game(self, shake_x=0, shake_y=0):
+        self.screen.blit(self._sky_surface, (shake_x, shake_y))
+        cx, cy = self.camera_x - shake_x, self.camera_y - shake_y
         self.terrain.draw_mountains_far(self.screen, cx)
         self.terrain.draw_mountains_near(self.screen, cx)
         self.terrain.draw_bg_trees(self.screen, cx)
         self.terrain.draw(self.screen, cx, cy)
         self.obstacle_mgr.draw(self.screen, cx, cy)
-        self.player.draw(self.screen, cx, cy)
+        if not self._drowning_active or self._drowning_animation < 60:
+            self.player.draw(self.screen, cx, cy)
         self.avalanche.draw(self.screen, cx, cy)

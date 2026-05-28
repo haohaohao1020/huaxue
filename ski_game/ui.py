@@ -78,7 +78,7 @@ class UI:
                                 True, (100, 130, 170))
         surface.blit(hint, (cx - hint.get_width() // 2, 500))
 
-    def draw_game_hud(self, surface, score, high_score, avalanche_progress, chances=3, chances_used=0):
+    def draw_game_hud(self, surface, score, high_score, avalanche_progress):
         score_font = get_font(26, bold=True)
         score_text = score_font.render(f'\u5206\u6570: {int(score)}', True, COLOR_WHITE)
         bg_rect = pygame.Rect(8, 8, score_text.get_width() + 16, 34)
@@ -90,7 +90,6 @@ class UI:
             hs_font = get_font(18)
             hs_text = hs_font.render(f'\u6700\u9ad8: {int(high_score)}', True, (200, 220, 255))
             surface.blit(hs_text, (16, 48))
-        self._draw_chances(surface, chances, chances_used)
         bar_w = 180
         bar_h = 12
         bar_x = SCREEN_WIDTH - bar_w - 16
@@ -111,24 +110,6 @@ class UI:
         label_font = get_font(14)
         label = label_font.render('\u96ea\u5d29', True, COLOR_WHITE)
         surface.blit(label, (bar_x - label.get_width() - 6, bar_y - 2))
-
-    def _draw_chances(self, surface, chances, used):
-        cx = SCREEN_WIDTH // 2
-        y = 18
-        font = get_font(16)
-        label = font.render('\u673a\u4f1a:', True, (200, 220, 255))
-        surface.blit(label, (cx - 100, y))
-        for i in range(3):
-            heart_x = cx - 60 + i * 30
-            if i < (chances - used):
-                color = (255, 80, 80)
-            elif i < chances:
-                color = (120, 60, 60)
-            else:
-                color = (60, 60, 60)
-            pygame.draw.circle(surface, color, (heart_x, y + 8), 10)
-            if i < (chances - used):
-                pygame.draw.circle(surface, (255, 150, 150), (heart_x - 2, y + 6), 3)
 
     def draw_pause_overlay(self, surface):
         overlay = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)

@@ -44,6 +44,9 @@ class Player:
         self._snow_particles = []
         self.successful_flips = 0
         self.just_landed = False
+        self._boost_particles = []
+        self._boost_timer = 0
+        self._speed_lines = []
 
     def jump(self):
         if self.state == self.STATE_FALLEN:
@@ -91,7 +94,7 @@ class Player:
         if obstacle_type == 2:  # ICE_PIT
             self.fall()
             return True
-        elif self.vx > 5.0:  # 高速时碰撞摔倒
+        elif self.vx > 4.0:  # 中高速时碰撞摔倒
             self.fall()
             return True
         else:  # 低速时只减速硬直
@@ -116,8 +119,11 @@ class Player:
         self._prev_y = self.y
         if self.invincible_timer > 0:
             self.invincible_timer -= 1
+        if self._boost_timer > 0:
+            self._boost_timer -= 1
         if self.state == self.STATE_FALLEN:
             self._update_fallen(terrain)
+            self._update_boost_effects()
             return
         if self.hardstop_timer > 0:
             self.hardstop_timer -= 1
@@ -128,6 +134,26 @@ class Player:
         else:
             self._update_ground(terrain)
         self._update_snow_particles()
+        self._update_boost_effects()
+
+    def _update_boost_effects(self):
+        alive_boost = []
+        for p in self._boost_particles:
+            p[0] += p[2]
+            p[1] += p[3]
+            p[3] += 0.05
+            p[4] -= 1
+            if p[4] > 0:
+                alive_boost.append(p)
+        self._boost_particles = alive_boost
+
+        alive_lines = []
+        for l in self._speed_lines:
+            l[0] -= l[4]
+            l[3] -= 1
+            if l[3] > 0 and l[0] + l[2] > 0:
+                alive_lines.append(l)
+        self._speed_lines = alive_lines
 
     def _update_ground(self, terrain):
         slope = terrain.get_slope_at(self.x)
@@ -168,7 +194,9 @@ class Player:
         self.just_landed = True
         if self.flip_count > 0 and remaining < FLIP_TOLERANCE:
             self.successful_flips = self.flip_count
-            self.vx = min(self.vx + FLIP_BOOST * self.flip_count, MAX_SPEED)
+            boost_amount = FLIP_BOOST * self.flip_count
+            self.vx = min(self.vx + boost_amount, MAX_SPEED)
+            self._trigger_boost_effect(boost_amount)
             self.state = self.STATE_SLIDING
         elif self.flip_rotation > 0 and (remaining > 180 - FLIP_TOLERANCE and
                                           remaining < 180 + FLIP_TOLERANCE):
@@ -180,6 +208,24 @@ class Player:
         self.rotation = 0
         self.flip_rotation = 0
         self.flip_count = 0
+
+    def _trigger_boost_effect(self, boost_amount):
+        self._boost_timer = 60
+        for _ in range(20):
+            px = self.x - random.uniform(10, 40)
+            py = self.y - random.uniform(5, 25)
+            vx = -random.uniform(2, 6)
+            vy = random.uniform(-1, 1)
+            life = random.randint(15, 35)
+            size = random.randint(2, 5)
+            self._boost_particles.append([px, py, vx, vy, life, size])
+        for _ in range(8):
+            px = self.x - random.uniform(20, 100)
+            py = self.y - random.uniform(0, 20)
+            length = random.randint(30, 70)
+            life = random.randint(10, 25)
+            speed = random.uniform(8, 15)
+            self._speed_lines.append([px, py, length, life, speed])
 
     def _update_fallen(self, terrain):
         self.fall_timer -= 1
@@ -228,6 +274,7 @@ class Player:
     def draw(self, surface, camera_x, camera_y):
         sx = self.x - camera_x
         sy = self.y - camera_y
+        self._draw_boost_effects(surface, camera_x, camera_y)
         self._draw_snow_particles(surface, camera_x, camera_y)
         if self.state == self.STATE_STANDING:
             self._draw_standing(surface, int(sx), int(sy))
@@ -239,6 +286,23 @@ class Player:
             self._draw_crouching(surface, int(sx), int(sy))
         elif self.state == self.STATE_FALLEN:
             self._draw_fallen(surface, int(sx), int(sy))
+
+    def _draw_boost_effects(self, surface, camera_x, camera_y):
+        for l in self._speed_lines:
+            px = int(l[0] - camera_x)
+            py = int(l[1] - camera_y)
+            length = int(l[2])
+            alpha = min(255, l[3] * 15)
+            color = (255, 255, 255, alpha)
+            end_x = px - length
+            if end_x >= 0:
+                pygame.draw.line(surface, (255, 255, 255), (end_x, py), (px, py), 2)
+        for p in self._boost_particles:
+            px = int(p[0] - camera_x)
+            py = int(p[1] - camera_y)
+            size = p[5]
+            alpha = min(255, p[4] * 12)
+            pygame.draw.circle(surface, (255, 255, 200), (px, py), size)
 
     def _draw_snow_particles(self, surface, camera_x, camera_y):
         for p in self._snow_particles:
