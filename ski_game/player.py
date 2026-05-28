@@ -481,6 +481,9 @@ class Player:
                 state = 'jumping'
             self.vehicle.draw(surface, self.x, self.y, camera_x, camera_y,
                             self.rotation, self.on_ground, state)
+            
+            if self.shield_vehicle and self.vehicle.type == Vehicle.TYPE_YETI:
+                self._draw_penguin_on_yeti(surface, int(sx), int(sy), self.on_ground)
         else:
             self._draw_boost_effects(surface, camera_x, camera_y)
             self._draw_snow_particles(surface, camera_x, camera_y)
@@ -498,6 +501,32 @@ class Player:
                     self._draw_fallen(surface, int(sx), int(sy))
                 elif self.state == self.STATE_FLYING:
                     self._draw_jumping(surface, int(sx), int(sy))
+
+    def _draw_penguin_on_yeti(self, surface, sx, sy, on_ground):
+        penguin_y = sy - 70
+        scale = 0.6
+        bounce = int(math.sin(pygame.time.get_ticks() * 0.008) * 2)
+        
+        body_y = penguin_y + bounce
+        pygame.draw.ellipse(surface, COLOR_BLACK, (sx - 8, body_y, 16, 20))
+        pygame.draw.ellipse(surface, COLOR_PENGUIN_BODY, (sx - 6, body_y + 4, 12, 14))
+        pygame.draw.ellipse(surface, COLOR_PENGUIN_BELLY, (sx - 4, body_y + 6, 8, 10))
+        
+        pygame.draw.ellipse(surface, COLOR_BLACK, (sx - 12, body_y + 5, 5, 10))
+        pygame.draw.ellipse(surface, COLOR_BLACK, (sx + 7, body_y + 5, 5, 10))
+        
+        pygame.draw.ellipse(surface, COLOR_PENGUIN_FEET, (sx - 6, body_y + 19, 4, 3))
+        pygame.draw.ellipse(surface, COLOR_PENGUIN_FEET, (sx + 2, body_y + 19, 4, 3))
+        
+        pygame.draw.circle(surface, COLOR_WHITE, (sx - 2, body_y + 3), 2)
+        pygame.draw.circle(surface, COLOR_WHITE, (sx + 2, body_y + 3), 2)
+        pygame.draw.circle(surface, COLOR_BLACK, (sx - 1, body_y + 3), 1)
+        pygame.draw.circle(surface, COLOR_BLACK, (sx + 3, body_y + 3), 1)
+        
+        beak_points = [(sx - 1, body_y + 7), (sx + 1, body_y + 7), (sx, body_y + 10)]
+        pygame.draw.polygon(surface, COLOR_PENGUIN_BEAK, beak_points)
+        
+        pygame.draw.circle(surface, (100, 255, 100, 80), (sx, penguin_y + 10), 18, 2)
 
     def _draw_boost_effects(self, surface, camera_x, camera_y):
         for l in self._speed_lines:

@@ -242,7 +242,7 @@ class VehicleRidden:
             self.remaining_time = 18 * FPS
             self.speed_multiplier = 2.0
             self.collision_remaining = 2
-            self.jump_modifier = 0.6
+            self.jump_modifier = 0.85
             self.can_flip = False
             self.is_flying = False
             self.can_crash_small_obstacles = True

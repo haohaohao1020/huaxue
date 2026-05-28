@@ -251,13 +251,24 @@ class Game:
         self._update_sounds()
 
     def _check_vehicle_pickup(self):
-        if self.player.vehicle:
+        if not self.player.on_ground or self.player.state == Player.STATE_FALLEN:
             return
         player_rect = self.player.get_rect()
         vehicle = self.vehicle_mgr.check_pickup(player_rect)
-        if vehicle:
-            self.player.mount_vehicle(vehicle.type)
-            self.sound.play('flip')
+        if not vehicle:
+            return
+        if self.player.vehicle:
+            if self.player.vehicle.is_flying:
+                vehicle.collected = False
+                return
+            if self.player.shield_vehicle is not None:
+                vehicle.collected = False
+                return
+            if vehicle.type == Vehicle.TYPE_EAGLE:
+                vehicle.collected = False
+                return
+        self.player.mount_vehicle(vehicle.type)
+        self.sound.play('flip')
 
     def _start_drowning(self):
         self._drowning_active = True
