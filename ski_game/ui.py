@@ -87,7 +87,7 @@ class UI:
                                 True, (80, 110, 150))
         surface.blit(hint2, (cx - hint2.get_width() // 2, 530))
 
-    def draw_game_hud(self, surface, score, high_score, avalanche_progress, vehicle=None):
+    def draw_game_hud(self, surface, score, high_score, avalanche_progress, vehicle=None, shield_vehicle=None):
         score_font = get_font(26, bold=True)
         score_text = score_font.render(f'\u5206\u6570: {int(score)}', True, COLOR_WHITE)
         bg_rect = pygame.Rect(8, 8, score_text.get_width() + 16, 34)
@@ -121,18 +121,29 @@ class UI:
         surface.blit(label, (bar_x - label.get_width() - 6, bar_y - 2))
         
         if vehicle and not vehicle.is_disappearing:
-            self.draw_vehicle_hud(surface, vehicle)
+            self.draw_vehicle_hud(surface, vehicle, shield_vehicle)
 
-    def draw_vehicle_hud(self, surface, vehicle):
+    def draw_vehicle_hud(self, surface, vehicle, shield_vehicle=None):
         icon_size = 50
         padding = 10
         icon_x = SCREEN_WIDTH - icon_size - padding
         icon_y = padding + 40
         
-        bg_surf = pygame.Surface((icon_size + 100, icon_size + 10), pygame.SRCALPHA)
+        bg_width = icon_size + 100
+        if shield_vehicle:
+            bg_width += 60
+        bg_surf = pygame.Surface((bg_width, icon_size + 10), pygame.SRCALPHA)
         bg_surf.fill((0, 0, 0, 140))
-        pygame.draw.rect(bg_surf, (255, 215, 0), (0, 0, icon_size + 100, icon_size + 10), 2, border_radius=8)
-        surface.blit(bg_surf, (icon_x - 55, icon_y - 5))
+        pygame.draw.rect(bg_surf, (255, 215, 0), (0, 0, bg_width, icon_size + 10), 2, border_radius=8)
+        surface.blit(bg_surf, (icon_x - 55 - (60 if shield_vehicle else 0), icon_y - 5))
+        
+        if shield_vehicle:
+            shield_x = icon_x - 60
+            shield_y = icon_y
+            self._draw_shield_icon(surface, shield_vehicle.type, shield_x + icon_size // 2, shield_y + icon_size // 2)
+            shield_font = get_font(12)
+            shield_text = shield_font.render('\u62a4\u76fe', True, (100, 255, 100))
+            surface.blit(shield_text, (shield_x + 2, shield_y + icon_size + 2))
         
         self._draw_vehicle_icon(surface, vehicle.type, icon_x + icon_size // 2, icon_y + icon_size // 2)
         
@@ -151,14 +162,22 @@ class UI:
             else:
                 time_color = (255, 215, 0)
             time_text = time_font.render(f'{remaining_seconds}s', True, time_color)
-            text_x = icon_x - 45
+            text_x = icon_x - 45 - (60 if shield_vehicle else 0)
             text_y = icon_y + (icon_size - time_text.get_height()) // 2
             surface.blit(time_text, (text_x, text_y))
         
         collision_font = get_font(16)
         if vehicle.collision_remaining < 999:
             collision_text = collision_font.render(f'\u9632\u649e: {vehicle.collision_remaining}', True, (200, 220, 255))
-            surface.blit(collision_text, (icon_x - 50, icon_y + icon_size + 5))
+            surface.blit(collision_text, (icon_x - 50 - (60 if shield_vehicle else 0), icon_y + icon_size + 5))
+
+    def _draw_shield_icon(self, surface, vehicle_type, cx, cy):
+        shield_surf = pygame.Surface((50, 50), pygame.SRCALPHA)
+        self._draw_penguin_icon(shield_surf, 25, 30)
+        
+        pygame.draw.circle(shield_surf, (100, 255, 100, 100), (25, 25), 22, 3)
+        
+        surface.blit(shield_surf, (cx - 25, cy - 25))
 
     def _draw_vehicle_icon(self, surface, vehicle_type, cx, cy):
         if vehicle_type == Vehicle.TYPE_PENGUIN:

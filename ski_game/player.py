@@ -52,18 +52,31 @@ class Player:
         self._boost_timer = 0
         self._speed_lines = []
         self.vehicle = None
+        self.shield_vehicle = None
         self._vehicle_flip_boost = 0
         self._rocket_boost_timer = 0
         self._environment_speed_factor = 1.0
         self._yeti_land_shake = 0
 
     def mount_vehicle(self, vehicle_type):
+        if vehicle_type == Vehicle.TYPE_PENGUIN and self.vehicle and not self.vehicle.is_flying:
+            if self.shield_vehicle is None:
+                self.shield_vehicle = VehicleRidden(vehicle_type)
+                self.shield_vehicle.collision_remaining = 1
+                self.invincible_timer = 30
+                return True
+        
+        if self.vehicle and not self.vehicle.is_flying:
+            self._remove_vehicle()
+        
         self.vehicle = VehicleRidden(vehicle_type)
         self.invincible_timer = 30
         if self.vehicle.is_flying:
             self.state = self.STATE_FLYING
             self.on_ground = False
             self.vy = 0
+            self.shield_vehicle = None
+        return True
 
     def dismount_vehicle(self):
         if self.vehicle:
@@ -77,12 +90,22 @@ class Player:
         if self.state == self.STATE_FLYING:
             self.state = self.STATE_SLIDING
 
+    def remove_shield(self):
+        self.shield_vehicle = None
+
+    def has_shield(self):
+        return self.shield_vehicle is not None
+
+    def consume_shield(self):
+        if self.shield_vehicle:
+            self.shield_vehicle = None
+            self.invincible_timer = 15
+            return True
+        return False
+
     def jump(self):
         if self.state == self.STATE_FALLEN:
             self.try_rise()
-            return
-        
-        if self.vehicle and not self.vehicle.can_flip:
             return
         
         if self.vehicle and self.vehicle.is_flying:
@@ -136,12 +159,16 @@ class Player:
         if self.invincible_timer > 0:
             return False, False
         
+        if self.shield_vehicle:
+            self.consume_shield()
+            self._apply_hardstop()
+            return False, True
+        
         if self.vehicle:
             should_dismount, was_stun = self.vehicle.handle_collision(obstacle_type)
             if should_dismount:
                 self.dismount_vehicle()
-                self.fall()
-                return True, True
+                return False, True
             if was_stun:
                 self._apply_hardstop()
                 return False, True
@@ -193,6 +220,12 @@ class Player:
                 self.dismount_vehicle()
             if self.vehicle.is_disappearing and self.vehicle._disappear_animation >= 30:
                 self._remove_vehicle()
+        
+        if self.shield_vehicle:
+            self.shield_vehicle._anim_timer += 1
+            self.shield_vehicle.remaining_time -= 1
+            if self.shield_vehicle.remaining_time <= 0:
+                self.shield_vehicle = None
         
         if self.state == self.STATE_FALLEN:
             self._update_fallen(terrain)

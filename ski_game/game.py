@@ -276,18 +276,22 @@ class Game:
             self._prev_collision_x = obs.x
             
             had_vehicle_before = self.player.vehicle is not None
+            had_shield_before = self.player.shield_vehicle is not None
             
             if self.player.vehicle and self.player.vehicle.can_crash_small_obstacles:
                 if obs.type == Obstacle.STONE:
-                    obs.active = False
-                    self.sound.play('hit')
-                    self._screen_shake = 10
-                    self._shake_intensity = 3
+                    if had_shield_before:
+                        pass
+                    else:
+                        obs.active = False
+                        self.sound.play('hit')
+                        self._screen_shake = 10
+                        self._shake_intensity = 3
             
             fell, was_stun = self.player.hit_obstacle(obs.type)
             if fell:
                 self.sound.play('fall')
-                if not had_vehicle_before:
+                if not had_vehicle_before and not had_shield_before:
                     self._handle_mistake()
             elif was_stun:
                 self.sound.play('hit')
@@ -364,7 +368,7 @@ class Game:
         elif self.state in (self.STATE_PLAYING, self.STATE_PAUSED) or self._drowning_active:
             self._draw_game(shake_x, shake_y)
             progress = self.avalanche.get_progress(self.player.x)
-            self.ui.draw_game_hud(self.screen, self.score, self.high_score, progress, self.player.vehicle)
+            self.ui.draw_game_hud(self.screen, self.score, self.high_score, progress, self.player.vehicle, self.player.shield_vehicle)
             if self._drowning_active:
                 self._draw_drowning_overlay()
             elif self.player.state == Player.STATE_FALLEN:
@@ -375,7 +379,7 @@ class Game:
         elif self.state == self.STATE_GAME_OVER:
             self._draw_game(0, 0)
             progress = self.avalanche.get_progress(self.player.x)
-            self.ui.draw_game_hud(self.screen, self.score, self.high_score, progress, self.player.vehicle)
+            self.ui.draw_game_hud(self.screen, self.score, self.high_score, progress, self.player.vehicle, self.player.shield_vehicle)
             self.ui.draw_end_screen(self.screen, self.score,
                                     self.high_score, self.new_record)
         pygame.display.flip()
