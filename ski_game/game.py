@@ -47,6 +47,14 @@ class Game:
         self._was_on_ground = True
         self._slide_sound_playing = False
         self._prev_collision_x = -9999
+        self._mistakes_used = 0
+        self._game_time = 0
+        self._penalty_per_mistake = 300
+        self._screen_shake = 0
+        self._shake_intensity = 0
+        self._avalanche_surge = 0
+        self._drowning_animation = 0
+        self._drowning_active = False
         self._init_sky()
 
     def _init_sky(self):
