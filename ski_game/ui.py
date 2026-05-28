@@ -1,4 +1,5 @@
 import pygame
+import math
 
 from .utils import (
     SCREEN_WIDTH, SCREEN_HEIGHT,
@@ -6,8 +7,12 @@ from .utils import (
     COLOR_BUTTON, COLOR_BUTTON_HOVER, COLOR_BUTTON_TEXT,
     COLOR_TITLE, COLOR_AVALANCHE, COLOR_AVALANCHE_LIGHT,
     COLOR_RED, COLOR_SNOW, COLOR_SKY,
+    COLOR_PENGUIN_BODY, COLOR_PENGUIN_FEET, COLOR_PENGUIN_BEAK,
+    COLOR_YETI_BODY, COLOR_YETI_FUR, COLOR_YETI_EYE, COLOR_YETI_CLAW,
+    COLOR_EAGLE_BODY, COLOR_EAGLE_WING, COLOR_EAGLE_BEAK,
     get_font, clamp
 )
+from .vehicle import Vehicle
 
 
 class Button:
@@ -77,8 +82,12 @@ class UI:
         hint = hint_font.render('\u2191/\u7a7a\u683c:\u8df3\u8dc3  \u2193:\u4e0b\u8e72  ESC:\u6682\u505c',
                                 True, (100, 130, 170))
         surface.blit(hint, (cx - hint.get_width() // 2, 500))
+        hint_font2 = get_font(14)
+        hint2 = hint_font2.render('\u89e6\u6478\u8f7d\u5177\u81ea\u52a8\u9a91\u4e58  \u7a7a\u7ffb\u83b7\u5f97\u706b\u7bad\u52a0\u901f  \u8001\u9e70\u8f7d\u5177:\u4e0a\u952e\u4e0a\u5347/\u4e0b\u952e\u4e0b\u964d',
+                                True, (80, 110, 150))
+        surface.blit(hint2, (cx - hint2.get_width() // 2, 530))
 
-    def draw_game_hud(self, surface, score, high_score, avalanche_progress):
+    def draw_game_hud(self, surface, score, high_score, avalanche_progress, vehicle=None):
         score_font = get_font(26, bold=True)
         score_text = score_font.render(f'\u5206\u6570: {int(score)}', True, COLOR_WHITE)
         bg_rect = pygame.Rect(8, 8, score_text.get_width() + 16, 34)
@@ -110,6 +119,134 @@ class UI:
         label_font = get_font(14)
         label = label_font.render('\u96ea\u5d29', True, COLOR_WHITE)
         surface.blit(label, (bar_x - label.get_width() - 6, bar_y - 2))
+        
+        if vehicle and not vehicle.is_disappearing:
+            self.draw_vehicle_hud(surface, vehicle)
+
+    def draw_vehicle_hud(self, surface, vehicle):
+        icon_size = 50
+        padding = 10
+        icon_x = SCREEN_WIDTH - icon_size - padding
+        icon_y = padding + 40
+        
+        bg_surf = pygame.Surface((icon_size + 100, icon_size + 10), pygame.SRCALPHA)
+        bg_surf.fill((0, 0, 0, 140))
+        pygame.draw.rect(bg_surf, (255, 215, 0), (0, 0, icon_size + 100, icon_size + 10), 2, border_radius=8)
+        surface.blit(bg_surf, (icon_x - 55, icon_y - 5))
+        
+        self._draw_vehicle_icon(surface, vehicle.type, icon_x + icon_size // 2, icon_y + icon_size // 2)
+        
+        remaining_seconds = max(0, math.ceil(vehicle.remaining_time / 60))
+        
+        should_blink = remaining_seconds <= 3
+        text_visible = True
+        if should_blink:
+            blink_period = 500
+            text_visible = (pygame.time.get_ticks() % blink_period) < (blink_period // 2)
+        
+        if text_visible:
+            time_font = get_font(28, bold=True)
+            if remaining_seconds <= 3:
+                time_color = COLOR_RED
+            else:
+                time_color = (255, 215, 0)
+            time_text = time_font.render(f'{remaining_seconds}s', True, time_color)
+            text_x = icon_x - 45
+            text_y = icon_y + (icon_size - time_text.get_height()) // 2
+            surface.blit(time_text, (text_x, text_y))
+        
+        collision_font = get_font(16)
+        if vehicle.collision_remaining < 999:
+            collision_text = collision_font.render(f'\u9632\u649e: {vehicle.collision_remaining}', True, (200, 220, 255))
+            surface.blit(collision_text, (icon_x - 50, icon_y + icon_size + 5))
+
+    def _draw_vehicle_icon(self, surface, vehicle_type, cx, cy):
+        if vehicle_type == Vehicle.TYPE_PENGUIN:
+            self._draw_penguin_icon(surface, cx, cy)
+        elif vehicle_type == Vehicle.TYPE_YETI:
+            self._draw_yeti_icon(surface, cx, cy)
+        elif vehicle_type == Vehicle.TYPE_EAGLE:
+            self._draw_eagle_icon(surface, cx, cy)
+
+    def _draw_penguin_icon(self, surface, cx, cy):
+        body_y = cy - 8
+        pygame.draw.ellipse(surface, COLOR_BLACK, (cx - 12, body_y, 24, 28))
+        pygame.draw.ellipse(surface, COLOR_PENGUIN_BODY, (cx - 9, body_y + 6, 18, 20))
+        pygame.draw.ellipse(surface, COLOR_PENGUIN_BODY, (cx - 6, body_y + 10, 12, 14))
+        
+        pygame.draw.ellipse(surface, COLOR_BLACK, (cx - 16, body_y + 8, 7, 14))
+        pygame.draw.ellipse(surface, COLOR_BLACK, (cx + 9, body_y + 8, 7, 14))
+        
+        pygame.draw.ellipse(surface, COLOR_PENGUIN_FEET, (cx - 7, body_y + 24, 6, 4))
+        pygame.draw.ellipse(surface, COLOR_PENGUIN_FEET, (cx + 1, body_y + 24, 6, 4))
+        
+        pygame.draw.circle(surface, COLOR_WHITE, (cx - 3, body_y + 4), 3)
+        pygame.draw.circle(surface, COLOR_WHITE, (cx + 3, body_y + 4), 3)
+        pygame.draw.circle(surface, COLOR_BLACK, (cx - 2, body_y + 4), 1)
+        pygame.draw.circle(surface, COLOR_BLACK, (cx + 4, body_y + 4), 1)
+        
+        beak_points = [(cx - 2, body_y + 9), (cx + 2, body_y + 9), (cx, body_y + 13)]
+        pygame.draw.polygon(surface, COLOR_PENGUIN_BEAK, beak_points)
+
+    def _draw_yeti_icon(self, surface, cx, cy):
+        body_y = cy - 15
+        
+        pygame.draw.ellipse(surface, COLOR_YETI_FUR, (cx - 18, body_y + 8, 36, 32))
+        pygame.draw.ellipse(surface, COLOR_YETI_BODY, (cx - 15, body_y + 12, 30, 26))
+        
+        pygame.draw.circle(surface, COLOR_YETI_FUR, (cx, body_y + 4), 12)
+        pygame.draw.circle(surface, COLOR_YETI_BODY, (cx, body_y + 5), 10)
+        
+        pygame.draw.circle(surface, COLOR_WHITE, (cx - 4, body_y + 2), 3)
+        pygame.draw.circle(surface, COLOR_WHITE, (cx + 4, body_y + 2), 3)
+        pygame.draw.circle(surface, COLOR_YETI_EYE, (cx - 3, body_y + 3), 1)
+        pygame.draw.circle(surface, COLOR_YETI_EYE, (cx + 5, body_y + 3), 1)
+        
+        nose_points = [(cx - 2, body_y + 8), (cx + 2, body_y + 8), (cx, body_y + 11)]
+        pygame.draw.polygon(surface, (100, 100, 120), nose_points)
+        
+        pygame.draw.ellipse(surface, COLOR_YETI_FUR, (cx - 24, body_y + 14, 10, 20))
+        pygame.draw.ellipse(surface, COLOR_YETI_FUR, (cx + 14, body_y + 14, 10, 20))
+        
+        pygame.draw.ellipse(surface, COLOR_YETI_CLAW, (cx - 26, body_y + 30, 8, 5))
+        pygame.draw.ellipse(surface, COLOR_YETI_CLAW, (cx + 18, body_y + 30, 8, 5))
+
+    def _draw_eagle_icon(self, surface, cx, cy):
+        body_y = cy - 8
+        wing_flap = int(math.sin(pygame.time.get_ticks() * 0.01) * 4)
+        
+        left_wing_pts = [
+            (cx - 4, body_y + 3),
+            (cx - 22, body_y - 5 + wing_flap),
+            (cx - 24, body_y + wing_flap),
+            (cx - 4, body_y + 10)
+        ]
+        pygame.draw.polygon(surface, COLOR_EAGLE_WING, left_wing_pts)
+        
+        right_wing_pts = [
+            (cx + 4, body_y + 3),
+            (cx + 22, body_y - 5 - wing_flap),
+            (cx + 24, body_y - wing_flap),
+            (cx + 4, body_y + 10)
+        ]
+        pygame.draw.polygon(surface, COLOR_EAGLE_WING, right_wing_pts)
+        
+        pygame.draw.ellipse(surface, COLOR_EAGLE_BODY, (cx - 7, body_y, 14, 22))
+        
+        pygame.draw.circle(surface, COLOR_EAGLE_BODY, (cx, body_y - 6), 7)
+        
+        beak_points = [(cx, body_y - 6), (cx + 8, body_y - 4), (cx, body_y - 2)]
+        pygame.draw.polygon(surface, COLOR_EAGLE_BEAK, beak_points)
+        
+        pygame.draw.circle(surface, COLOR_WHITE, (cx - 2, body_y - 8), 2)
+        pygame.draw.circle(surface, COLOR_BLACK, (cx - 1, body_y - 8), 1)
+        
+        tail_pts = [
+            (cx - 5, body_y + 20),
+            (cx, body_y + 28),
+            (cx + 5, body_y + 20)
+        ]
+        pygame.draw.polygon(surface, COLOR_EAGLE_WING, tail_pts)
 
     def draw_pause_overlay(self, surface):
         overlay = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)

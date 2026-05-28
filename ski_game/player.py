@@ -14,6 +14,7 @@ from .utils import (
     COLOR_PLAYER_SKIN, COLOR_PLAYER_SUIT, COLOR_PLAYER_SKI,
     COLOR_BLACK, COLOR_WHITE, clamp
 )
+from .vehicle import Vehicle, VehicleRidden
 
 
 class Player:
@@ -22,6 +23,7 @@ class Player:
     STATE_JUMPING = 'jumping'
     STATE_CROUCHING = 'crouching'
     STATE_FALLEN = 'fallen'
+    STATE_FLYING = 'flying'
 
     def __init__(self, x, y):
         self.x = x
@@ -34,6 +36,8 @@ class Player:
         self.flip_rotation = 0.0
         self.flip_count = 0
         self.is_holding_jump = False
+        self.is_holding_up = False
+        self.is_holding_down = False
         self.crouching = False
         self.hardstop_timer = 0
         self.fall_timer = 0
@@ -47,14 +51,50 @@ class Player:
         self._boost_particles = []
         self._boost_timer = 0
         self._speed_lines = []
+        self.vehicle = None
+        self._vehicle_flip_boost = 0
+        self._rocket_boost_timer = 0
+        self._environment_speed_factor = 1.0
+        self._yeti_land_shake = 0
+
+    def mount_vehicle(self, vehicle_type):
+        self.vehicle = VehicleRidden(vehicle_type)
+        self.invincible_timer = 30
+        if self.vehicle.is_flying:
+            self.state = self.STATE_FLYING
+            self.on_ground = False
+            self.vy = 0
+
+    def dismount_vehicle(self):
+        if self.vehicle:
+            self.vehicle.start_disappear()
+        self._vehicle_flip_boost = 0
+        self._rocket_boost_timer = 0
+        self._environment_speed_factor = 1.0
+
+    def _remove_vehicle(self):
+        self.vehicle = None
+        if self.state == self.STATE_FLYING:
+            self.state = self.STATE_SLIDING
 
     def jump(self):
         if self.state == self.STATE_FALLEN:
             self.try_rise()
             return
+        
+        if self.vehicle and not self.vehicle.can_flip:
+            return
+        
+        if self.vehicle and self.vehicle.is_flying:
+            self.is_holding_up = True
+            return
+        
         if self.on_ground and self.state != self.STATE_FALLEN:
+            jump_vy = JUMP_BASE_VY
+            if self.vehicle:
+                jump_vy *= self.vehicle.jump_modifier
             speed_factor = max(0, self.vx - MIN_SPEED) * JUMP_SPEED_FACTOR
-            self.vy = JUMP_BASE_VY - speed_factor
+            self.vy = jump_vy - speed_factor
             self.on_ground = False
             self.state = self.STATE_JUMPING
             self.rotation = 0.0
@@ -65,9 +105,13 @@ class Player:
 
     def release_jump(self):
         self.is_holding_jump = False
+        self.is_holding_up = False
 
     def set_crouch(self, crouching):
         if self.state == self.STATE_FALLEN:
+            return
+        if self.vehicle and self.vehicle.is_flying:
+            self.is_holding_down = crouching
             return
         self.crouching = crouching
         if self.on_ground and not crouching:
@@ -90,16 +134,28 @@ class Player:
 
     def hit_obstacle(self, obstacle_type):
         if self.invincible_timer > 0:
-            return False
-        if obstacle_type == 2:  # ICE_PIT
+            return False, False
+        
+        if self.vehicle:
+            should_dismount, was_stun = self.vehicle.handle_collision(obstacle_type)
+            if should_dismount:
+                self.dismount_vehicle()
+                self.fall()
+                return True, True
+            if was_stun:
+                self._apply_hardstop()
+                return False, True
+            return False, False
+        
+        if obstacle_type == 2:
             self.fall()
-            return True
-        elif self.vx > 4.0:  # 中高速时碰撞摔倒
+            return True, False
+        elif self.vx > 4.0:
             self.fall()
-            return True
-        else:  # 低速时只减速硬直
+            return True, False
+        else:
             self._apply_hardstop()
-            return False
+            return False, False
 
     def _apply_hardstop(self):
         self.hardstop_timer = HARDSTOP_DURATION
@@ -114,27 +170,85 @@ class Player:
         self.vy = 0
         self.on_ground = True
         self.crouching = False
+        if self.vehicle:
+            self._remove_vehicle()
 
     def update(self, terrain):
         self._prev_y = self.y
+        
         if self.invincible_timer > 0:
             self.invincible_timer -= 1
         if self._boost_timer > 0:
             self._boost_timer -= 1
+        if self._rocket_boost_timer > 0:
+            self._rocket_boost_timer -= 1
+            if self._rocket_boost_timer <= 0:
+                self._environment_speed_factor = 1.0
+        if self._yeti_land_shake > 0:
+            self._yeti_land_shake -= 1
+        
+        if self.vehicle:
+            self.vehicle.update(self.vx, self.on_ground)
+            if not self.vehicle.is_disappearing and self.vehicle.should_remove():
+                self.dismount_vehicle()
+            if self.vehicle.is_disappearing and self.vehicle._disappear_animation >= 30:
+                self._remove_vehicle()
+        
         if self.state == self.STATE_FALLEN:
             self._update_fallen(terrain)
             self._update_boost_effects()
             return
+        
         if self.hardstop_timer > 0:
             self.hardstop_timer -= 1
             if self.hardstop_timer <= 0:
                 self.vx = BASE_SPEED
-        if not self.on_ground:
+        
+        if self.vehicle and self.vehicle.is_flying:
+            self._update_flying(terrain)
+        elif not self.on_ground:
             self._update_air(terrain)
         else:
             self._update_ground(terrain)
+        
         self._update_snow_particles()
         self._update_boost_effects()
+
+    def _update_flying(self, terrain):
+        base_speed = BASE_SPEED
+        if self.vehicle:
+            base_speed *= self.vehicle.speed_multiplier
+        
+        self.vx += (base_speed - self.vx) * 0.1
+        self.vx = clamp(self.vx, MIN_SPEED, MAX_SPEED)
+        
+        if self.is_holding_up:
+            self.vy -= 0.3
+            self.vy = clamp(self.vy, -8, 8)
+        elif self.is_holding_down:
+            self.vy += 0.3
+            self.vy = clamp(self.vy, -8, 8)
+        else:
+            self.vy *= 0.95
+        
+        if self.is_holding_jump and self.vehicle.can_flip:
+            self.rotation += FLIP_SPEED
+            self.flip_rotation += FLIP_SPEED
+            new_flip_count = int(self.flip_rotation / 360.0)
+            if new_flip_count > self.flip_count:
+                self.flip_count = new_flip_count
+        
+        self.x += self.vx
+        self.y += self.vy
+        
+        min_height = terrain.get_height_at(self.x) - 200
+        max_height = terrain.get_height_at(self.x) - 30
+        self.y = clamp(self.y, min_height, max_height)
+        
+        if self.y >= terrain.get_height_at(self.x) - 20:
+            self.y = terrain.get_height_at(self.x) - 20
+            if self.vy > 0:
+                self.vy = 0
 
     def _update_boost_effects(self):
         alive_boost = []
@@ -158,16 +272,41 @@ class Player:
     def _update_ground(self, terrain):
         slope = terrain.get_slope_at(self.x)
         slope_accel = math.sin(slope) * SLOPE_ACCEL_FACTOR * 60
-        self.vx += slope_accel
-        self.vx *= (1.0 - FRICTION)
-        self.vx = clamp(self.vx, MIN_SPEED, MAX_SPEED)
+        
+        effective_speed = self.vx
+        if self.vehicle:
+            effective_speed /= self.vehicle.speed_multiplier
+        
+        effective_speed += slope_accel
+        effective_speed *= (1.0 - FRICTION)
+        
+        target_speed = BASE_SPEED
+        if self.vehicle:
+            target_speed *= self.vehicle.speed_multiplier
+        target_speed = min(target_speed, MAX_SPEED)
+        
+        if self._vehicle_flip_boost > 0:
+            effective_speed += self._vehicle_flip_boost
+            self._vehicle_flip_boost *= 0.95
+            if self._vehicle_flip_boost < 0.1:
+                self._vehicle_flip_boost = 0
+        
+        effective_speed = clamp(effective_speed, MIN_SPEED, MAX_SPEED)
+        
+        if self.vehicle:
+            self.vx = effective_speed
+        else:
+            self.vx = effective_speed
+        
         self.x += self.vx
         self.y = terrain.get_height_at(self.x)
-        if self.state not in (self.STATE_JUMPING, self.STATE_FALLEN):
+        
+        if self.state not in (self.STATE_JUMPING, self.STATE_FALLEN, self.STATE_FLYING):
             if self.crouching:
                 self.state = self.STATE_CROUCHING
             else:
                 self.state = self.STATE_SLIDING
+        
         if random.random() < 0.3:
             self._add_snow_particle()
 
@@ -175,12 +314,14 @@ class Player:
         self.vy += GRAVITY
         self.y += self.vy
         self.x += self.vx
-        if self.is_holding_jump:
+        
+        if self.is_holding_jump and (not self.vehicle or self.vehicle.can_flip):
             self.rotation += FLIP_SPEED
             self.flip_rotation += FLIP_SPEED
             new_flip_count = int(self.flip_rotation / 360.0)
             if new_flip_count > self.flip_count:
                 self.flip_count = new_flip_count
+        
         terrain_y = terrain.get_height_at(self.x)
         if self.y >= terrain_y:
             self.y = terrain_y
@@ -192,19 +333,33 @@ class Player:
         remaining = self.flip_rotation % 360.0
         self.successful_flips = 0
         self.just_landed = True
+        
+        if self.vehicle and self.vehicle.type == Vehicle.TYPE_YETI:
+            self._yeti_land_shake = 15
+        
         if self.flip_count > 0 and remaining < FLIP_TOLERANCE:
             self.successful_flips = self.flip_count
-            boost_amount = FLIP_BOOST * self.flip_count
-            self.vx = min(self.vx + boost_amount, MAX_SPEED)
-            self._trigger_boost_effect(boost_amount)
+            
+            if self.vehicle:
+                boost_amount = self.vehicle.apply_flip_boost(self.flip_count)
+                self._vehicle_flip_boost = boost_amount
+                self._rocket_boost_timer = 90
+                self._environment_speed_factor = 1.5
+            else:
+                boost_amount = FLIP_BOOST * self.flip_count
+                self.vx = min(self.vx + boost_amount, MAX_SPEED)
+                self._trigger_boost_effect(boost_amount)
+            
             self.state = self.STATE_SLIDING
         elif self.flip_rotation > 0 and (remaining > 180 - FLIP_TOLERANCE and
                                           remaining < 180 + FLIP_TOLERANCE):
-            self.fall()
+            if not self.vehicle or not self.vehicle.is_flying:
+                self.fall()
         elif self.flip_rotation > 0 and remaining > FLIP_TOLERANCE and remaining < 360 - FLIP_TOLERANCE:
             self.state = self.STATE_SLIDING
         else:
             self.state = self.STATE_SLIDING
+        
         self.rotation = 0
         self.flip_rotation = 0
         self.flip_count = 0
@@ -230,7 +385,7 @@ class Player:
     def _update_fallen(self, terrain):
         self.fall_timer -= 1
         if self.fall_timer <= 0:
-            pass  # Game over handled by Game class
+            pass
         self.x += self.vx
         self.y = terrain.get_height_at(self.x)
 
@@ -259,6 +414,8 @@ class Player:
         self._snow_particles = alive
 
     def get_rect(self):
+        if self.vehicle and not self.vehicle.is_disappearing:
+            return self.vehicle.get_rect(self.x, self.y)
         if self.state == self.STATE_CROUCHING:
             return pygame.Rect(self.x - PLAYER_WIDTH // 2,
                                self.y - PLAYER_CROUCH_HEIGHT,
@@ -267,25 +424,47 @@ class Player:
             return pygame.Rect(self.x - PLAYER_FALL_WIDTH // 2,
                                self.y - 12,
                                PLAYER_FALL_WIDTH, 12)
+        elif self.state == self.STATE_FLYING:
+            return pygame.Rect(self.x - 25, self.y - 35, 50, 35)
         return pygame.Rect(self.x - PLAYER_WIDTH // 2,
                            self.y - PLAYER_HEIGHT,
                            PLAYER_WIDTH, PLAYER_HEIGHT)
 
+    def get_flip_score_multiplier(self):
+        if self.vehicle:
+            return self.vehicle.flip_score_multiplier
+        return 1.0
+
+    def get_yeti_shake(self):
+        return self._yeti_land_shake
+
     def draw(self, surface, camera_x, camera_y):
         sx = self.x - camera_x
         sy = self.y - camera_y
-        self._draw_boost_effects(surface, camera_x, camera_y)
-        self._draw_snow_particles(surface, camera_x, camera_y)
-        if self.state == self.STATE_STANDING:
-            self._draw_standing(surface, int(sx), int(sy))
-        elif self.state == self.STATE_SLIDING:
-            self._draw_sliding(surface, int(sx), int(sy))
-        elif self.state == self.STATE_JUMPING:
-            self._draw_jumping(surface, int(sx), int(sy))
-        elif self.state == self.STATE_CROUCHING:
-            self._draw_crouching(surface, int(sx), int(sy))
-        elif self.state == self.STATE_FALLEN:
-            self._draw_fallen(surface, int(sx), int(sy))
+        
+        if self.vehicle and not self.vehicle.is_disappearing:
+            state = self.state
+            if state == self.STATE_FLYING:
+                state = 'jumping'
+            self.vehicle.draw(surface, self.x, self.y, camera_x, camera_y,
+                            self.rotation, self.on_ground, state)
+        else:
+            self._draw_boost_effects(surface, camera_x, camera_y)
+            self._draw_snow_particles(surface, camera_x, camera_y)
+            
+            if not self.vehicle or self.vehicle.is_disappearing:
+                if self.state == self.STATE_STANDING:
+                    self._draw_standing(surface, int(sx), int(sy))
+                elif self.state == self.STATE_SLIDING:
+                    self._draw_sliding(surface, int(sx), int(sy))
+                elif self.state == self.STATE_JUMPING:
+                    self._draw_jumping(surface, int(sx), int(sy))
+                elif self.state == self.STATE_CROUCHING:
+                    self._draw_crouching(surface, int(sx), int(sy))
+                elif self.state == self.STATE_FALLEN:
+                    self._draw_fallen(surface, int(sx), int(sy))
+                elif self.state == self.STATE_FLYING:
+                    self._draw_jumping(surface, int(sx), int(sy))
 
     def _draw_boost_effects(self, surface, camera_x, camera_y):
         for l in self._speed_lines:

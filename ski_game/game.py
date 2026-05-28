@@ -17,6 +17,7 @@ from .player import Player
 from .avalanche import Avalanche
 from .sound_manager import SoundManager
 from .ui import UI
+from .vehicle import VehicleManager, Vehicle
 
 
 class Game:
@@ -42,6 +43,7 @@ class Game:
         self.player = Player(200, GROUND_BASE_Y)
         self.avalanche = Avalanche()
         self.obstacle_mgr = ObstacleManager()
+        self.vehicle_mgr = VehicleManager()
         self.sound = SoundManager()
         self.ui = UI()
         self._was_on_ground = True
@@ -55,6 +57,7 @@ class Game:
         self._avalanche_surge = 0
         self._drowning_animation = 0
         self._drowning_active = False
+        self._env_speed_factor = 1.0
         self._init_sky()
 
     def _init_sky(self):
@@ -74,6 +77,7 @@ class Game:
         self.avalanche = Avalanche()
         self.avalanche.reset(self.player.x)
         self.obstacle_mgr = ObstacleManager()
+        self.vehicle_mgr = VehicleManager()
         self.score = 0.0
         self.new_record = False
         self.camera_x = 0.0
@@ -90,6 +94,7 @@ class Game:
         self._avalanche_surge = 0
         self._drowning_animation = 0
         self._drowning_active = False
+        self._env_speed_factor = 1.0
 
     def run(self):
         while self.running:
@@ -195,9 +200,26 @@ class Game:
     def _update(self):
         self._game_time += 1
         self.player.update(self.terrain)
+        
         if self.player.state != Player.STATE_FALLEN:
-            self.score += self.player.vx * SCORE_RATE
+            score_increment = self.player.vx * SCORE_RATE
+            if self.player.successful_flips > 0:
+                score_increment *= self.player.get_flip_score_multiplier()
+            self.score += score_increment
+        
+        self._check_vehicle_pickup()
         self._check_collisions()
+        
+        yeti_shake = self.player.get_yeti_shake()
+        if yeti_shake > 0:
+            self._screen_shake = max(self._screen_shake, yeti_shake)
+            self._shake_intensity = max(self._shake_intensity, 5)
+        
+        if self.player._rocket_boost_timer > 0:
+            self._env_speed_factor = 1.5
+        else:
+            self._env_speed_factor = 1.0
+        
         self.avalanche.update(self.player.x, self.player.vx, self.score)
         if self._avalanche_surge > 0:
             self._avalanche_surge -= 1
@@ -224,7 +246,18 @@ class Game:
         self.terrain.cleanup_behind(self.camera_x)
         self.obstacle_mgr.generate(self.camera_x, self.terrain)
         self.obstacle_mgr.cleanup(self.camera_x)
+        self.vehicle_mgr.generate(self.camera_x, self.terrain, self.obstacle_mgr)
+        self.vehicle_mgr.cleanup(self.camera_x)
         self._update_sounds()
+
+    def _check_vehicle_pickup(self):
+        if self.player.vehicle:
+            return
+        player_rect = self.player.get_rect()
+        vehicle = self.vehicle_mgr.check_pickup(player_rect)
+        if vehicle:
+            self.player.mount_vehicle(vehicle.type)
+            self.sound.play('flip')
 
     def _start_drowning(self):
         self._drowning_active = True
@@ -234,14 +267,32 @@ class Game:
         self.avalanche.apply_mistake_penalty(800)
 
     def _check_collisions(self):
+        if self.player.vehicle and self.player.vehicle.is_flying:
+            return
+        
         player_rect = self.player.get_rect()
         obs = self.obstacle_mgr.check_collision(player_rect)
         if obs and abs(obs.x - self._prev_collision_x) > 30:
             self._prev_collision_x = obs.x
-            fell = self.player.hit_obstacle(obs.type)
+            
+            if self.player.vehicle and self.player.vehicle.can_crash_small_obstacles:
+                if obs.type == Obstacle.STONE:
+                    obs.active = False
+                    self.sound.play('hit')
+                    self._screen_shake = 10
+                    self._shake_intensity = 3
+                    fell, was_stun = self.player.hit_obstacle(obs.type)
+                    if fell:
+                        self.sound.play('fall')
+                        self._handle_mistake()
+                    return
+            
+            fell, was_stun = self.player.hit_obstacle(obs.type)
             if fell:
                 self.sound.play('fall')
                 self._handle_mistake()
+            elif was_stun:
+                self.sound.play('hit')
             else:
                 self.sound.play('hit')
 
@@ -315,7 +366,7 @@ class Game:
         elif self.state in (self.STATE_PLAYING, self.STATE_PAUSED) or self._drowning_active:
             self._draw_game(shake_x, shake_y)
             progress = self.avalanche.get_progress(self.player.x)
-            self.ui.draw_game_hud(self.screen, self.score, self.high_score, progress)
+            self.ui.draw_game_hud(self.screen, self.score, self.high_score, progress, self.player.vehicle)
             if self._drowning_active:
                 self._draw_drowning_overlay()
             elif self.player.state == Player.STATE_FALLEN:
@@ -326,7 +377,7 @@ class Game:
         elif self.state == self.STATE_GAME_OVER:
             self._draw_game(0, 0)
             progress = self.avalanche.get_progress(self.player.x)
-            self.ui.draw_game_hud(self.screen, self.score, self.high_score, progress)
+            self.ui.draw_game_hud(self.screen, self.score, self.high_score, progress, self.player.vehicle)
             self.ui.draw_end_screen(self.screen, self.score,
                                     self.high_score, self.new_record)
         pygame.display.flip()
@@ -347,13 +398,28 @@ class Game:
             self.screen.blit(wave_surf, (0, 0))
 
     def _draw_game(self, shake_x=0, shake_y=0):
-        self.screen.blit(self._sky_surface, (shake_x, shake_y))
+        speed_factor = self._env_speed_factor
+        
+        sky_offset = 0
+        mountain_far_offset = 0
+        mountain_near_offset = 0
+        bg_trees_offset = 0
+        
+        if speed_factor > 1.0:
+            offset_amount = (speed_factor - 1.0) * 50
+            sky_offset = random.uniform(-offset_amount * 0.1, offset_amount * 0.1)
+            mountain_far_offset = random.uniform(-offset_amount * 0.3, offset_amount * 0.3)
+            mountain_near_offset = random.uniform(-offset_amount * 0.5, offset_amount * 0.5)
+            bg_trees_offset = random.uniform(-offset_amount * 0.7, offset_amount * 0.7)
+        
+        self.screen.blit(self._sky_surface, (shake_x + sky_offset, shake_y))
         cx, cy = self.camera_x - shake_x, self.camera_y - shake_y
-        self.terrain.draw_mountains_far(self.screen, cx)
-        self.terrain.draw_mountains_near(self.screen, cx)
-        self.terrain.draw_bg_trees(self.screen, cx)
+        self.terrain.draw_mountains_far(self.screen, cx + mountain_far_offset)
+        self.terrain.draw_mountains_near(self.screen, cx + mountain_near_offset)
+        self.terrain.draw_bg_trees(self.screen, cx + bg_trees_offset)
         self.terrain.draw(self.screen, cx, cy)
         self.obstacle_mgr.draw(self.screen, cx, cy)
+        self.vehicle_mgr.draw(self.screen, cx, cy)
         if not self._drowning_active or self._drowning_animation < 60:
             self.player.draw(self.screen, cx, cy)
         self.avalanche.draw(self.screen, cx, cy)
